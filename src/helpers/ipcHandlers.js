@@ -2,6 +2,53 @@ const { ipcMain, app, shell, BrowserWindow } = require("electron");
 const AppUtils = require("../utils");
 const debugLogger = require("./debugLogger");
 
+// Whitelist of allowed Whisper model names
+const ALLOWED_WHISPER_MODELS = [
+  'tiny', 'tiny.en', 'base', 'base.en', 'small', 'small.en',
+  'medium', 'medium.en', 'large', 'large-v1', 'large-v2', 'large-v3', 'turbo'
+];
+
+// Whitelist of allowed local model IDs (pattern-based validation)
+const MODEL_ID_PATTERN = /^[a-zA-Z0-9_\-\.]+$/;
+
+// Maximum audio blob size (50MB)
+const MAX_AUDIO_BLOB_SIZE = 50 * 1024 * 1024;
+
+// Input validation helpers
+function validateWhisperModel(modelName) {
+  if (typeof modelName !== 'string') {
+    throw new Error('Model name must be a string');
+  }
+  if (!ALLOWED_WHISPER_MODELS.includes(modelName)) {
+    throw new Error(`Invalid model name. Allowed models: ${ALLOWED_WHISPER_MODELS.join(', ')}`);
+  }
+  return true;
+}
+
+function validateModelId(modelId) {
+  if (typeof modelId !== 'string') {
+    throw new Error('Model ID must be a string');
+  }
+  if (!MODEL_ID_PATTERN.test(modelId)) {
+    throw new Error('Model ID contains invalid characters');
+  }
+  if (modelId.length > 100) {
+    throw new Error('Model ID is too long');
+  }
+  return true;
+}
+
+function validateAudioBlob(audioBlob) {
+  if (!audioBlob) {
+    throw new Error('Audio blob is required');
+  }
+  const size = audioBlob.byteLength || audioBlob.length || 0;
+  if (size > MAX_AUDIO_BLOB_SIZE) {
+    throw new Error(`Audio blob exceeds maximum size of ${MAX_AUDIO_BLOB_SIZE / (1024 * 1024)}MB`);
+  }
+  return true;
+}
+
 class IPCHandlers {
   constructor(managers) {
     this.environmentManager = managers.environmentManager;
@@ -150,8 +197,10 @@ class IPCHandlers {
           audioBlobSize: audioBlob?.byteLength || audioBlob?.length || 0,
           options
         });
-        
+
         try {
+          // Validate audio blob size
+          validateAudioBlob(audioBlob);
           const result = await this.whisperManager.transcribeLocalWhisper(
             audioBlob,
             options
@@ -233,6 +282,8 @@ class IPCHandlers {
 
     ipcMain.handle("download-whisper-model", async (event, modelName) => {
       try {
+        // Validate model name against whitelist
+        validateWhisperModel(modelName);
         const result = await this.whisperManager.downloadWhisperModel(
           modelName,
           (progressData) => {
@@ -263,6 +314,7 @@ class IPCHandlers {
     });
 
     ipcMain.handle("check-model-status", async (event, modelName) => {
+      validateWhisperModel(modelName);
       return this.whisperManager.checkModelStatus(modelName);
     });
 
@@ -271,6 +323,7 @@ class IPCHandlers {
     });
 
     ipcMain.handle("delete-whisper-model", async (event, modelName) => {
+      validateWhisperModel(modelName);
       return this.whisperManager.deleteWhisperModel(modelName);
     });
 
@@ -337,12 +390,15 @@ class IPCHandlers {
     });
 
     ipcMain.handle("model-check", async (_, modelId) => {
+      validateModelId(modelId);
       const modelManager = require("./modelManagerBridge").default;
       return modelManager.isModelDownloaded(modelId);
     });
 
     ipcMain.handle("model-download", async (event, modelId) => {
       try {
+        // Validate model ID
+        validateModelId(modelId);
         const modelManager = require("./modelManagerBridge").default;
         const result = await modelManager.downloadModel(
           modelId,
@@ -368,6 +424,8 @@ class IPCHandlers {
 
     ipcMain.handle("model-delete", async (event, modelId) => {
       try {
+        // Validate model ID
+        validateModelId(modelId);
         const modelManager = require("./modelManagerBridge").default;
         await modelManager.deleteModel(modelId);
         return { success: true };
