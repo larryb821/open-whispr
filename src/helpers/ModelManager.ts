@@ -114,6 +114,17 @@ class ModelManager {
         );
       }
 
+      // Verify downloaded file size matches expected size (with 5% tolerance for compression variations)
+      const expectedSize = model.sizeBytes;
+      const tolerance = expectedSize * 0.05;
+      if (Math.abs(stats.size - expectedSize) > tolerance) {
+        throw new ModelError(
+          `Downloaded file size mismatch. Expected ~${expectedSize} bytes, got ${stats.size} bytes`,
+          "SIZE_MISMATCH",
+          { expectedSize, actualSize: stats.size, tolerance }
+        );
+      }
+
       await fsPromises.rename(tempPath, modelPath);
       
       this.downloadProgress.delete(modelId);
@@ -169,19 +180,61 @@ class ModelManager {
     return this.downloadProgress.get(modelId);
   }
 
+  // Trusted domains for model downloads
+  private static readonly TRUSTED_DOMAINS = [
+    'huggingface.co',
+    'cdn-lfs.huggingface.co',
+    'cdn-lfs-us-1.huggingface.co',
+    'cdn-lfs-eu-1.huggingface.co',
+  ];
+
+  private isUrlTrusted(url: string): boolean {
+    try {
+      const parsedUrl = new URL(url);
+      return ModelManager.TRUSTED_DOMAINS.some(domain =>
+        parsedUrl.hostname === domain || parsedUrl.hostname.endsWith('.' + domain)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async downloadFile(
     url: string,
     destPath: string,
     onProgress: (downloaded: number, total: number) => void
   ): Promise<void> {
+    // Validate URL is from trusted domain
+    if (!this.isUrlTrusted(url)) {
+      throw new ModelError(
+        `Download URL is not from a trusted domain: ${url}`,
+        "UNTRUSTED_DOMAIN",
+        { url }
+      );
+    }
+
     return new Promise((resolve, reject) => {
       const file = fs.createWriteStream(destPath);
-      
+
       const request = https.get(url, (response) => {
         if (response.statusCode === 301 || response.statusCode === 302) {
           const redirectUrl = response.headers.location;
           if (redirectUrl) {
-            this.downloadFile(redirectUrl, destPath, onProgress)
+            // Validate redirect URL is also from trusted domain
+            const fullRedirectUrl = redirectUrl.startsWith('http')
+              ? redirectUrl
+              : new URL(redirectUrl, url).toString();
+
+            if (!this.isUrlTrusted(fullRedirectUrl)) {
+              reject(new ModelError(
+                `Redirect URL is not from a trusted domain: ${fullRedirectUrl}`,
+                "UNTRUSTED_REDIRECT",
+                { redirectUrl: fullRedirectUrl }
+              ));
+              return;
+            }
+
+            this.downloadFile(fullRedirectUrl, destPath, onProgress)
               .then(resolve)
               .catch(reject);
             return;
