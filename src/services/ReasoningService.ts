@@ -271,25 +271,11 @@ class ReasoningService extends BaseReasoningService {
       const systemPrompt = "You are a dictation assistant. Clean up text by fixing grammar and punctuation. Output ONLY the cleaned text without any explanations, options, or commentary.";
       const userPrompt = this.getReasoningPrompt(text, agentName, config);
 
-      // Build input array for Responses API
-      const input = [
+      // Build messages array for API calls
+      const messages = [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt }
       ];
-
-      // Build request body for Responses API
-      const requestBody: any = {
-        model: model || "gpt-4o-mini",
-        input,
-        messages: input, // include both for Responses and Chat Completions compatibility
-        store: false, // Don't store responses for privacy
-      };
-
-      // Add temperature for older models (GPT-4 and earlier)
-      const isOlderModel = model && (model.startsWith('gpt-4') || model.startsWith('gpt-3'));
-      if (isOlderModel) {
-        requestBody.temperature = config.temperature || 0.3;
-      }
 
       const openAiBase = this.getConfiguredOpenAIBase();
       const endpointCandidates = this.getOpenAIEndpointCandidates(openAiBase);
@@ -306,6 +292,21 @@ class ReasoningService extends BaseReasoningService {
 
           for (const { url: endpoint, type } of endpointCandidates) {
             try {
+              // Build request body based on endpoint type
+              const requestBody: any = {
+                model: model || "gpt-4o-mini",
+              };
+
+              // Use 'input' for Responses API, 'messages' for Chat Completions
+              if (type === 'responses') {
+                requestBody.input = messages;
+                requestBody.store = false; // Don't store responses for privacy
+              } else {
+                requestBody.messages = messages;
+                // Add temperature for Chat Completions
+                requestBody.temperature = config.temperature || 0.3;
+              }
+
               const res = await fetch(endpoint, {
                 method: "POST",
                 headers: {
