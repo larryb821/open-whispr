@@ -307,6 +307,14 @@ class IPCHandlers {
     // External link handler
     ipcMain.handle("open-external", async (event, url) => {
       try {
+        // Validate URL to prevent opening dangerous protocols
+        const parsedUrl = new URL(url);
+        const allowedProtocols = ['http:', 'https:'];
+
+        if (!allowedProtocols.includes(parsedUrl.protocol)) {
+          return { success: false, error: 'Only HTTP and HTTPS URLs are allowed' };
+        }
+
         await shell.openExternal(url);
         return { success: true };
       } catch (error) {
